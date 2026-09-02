@@ -1,0 +1,107 @@
+# Vigilante de Supabase: si el proyecto está pausado, lo despierta solo.
+#
+# POR QUÉ ESTE ENFOQUE
+# El plan gratuito de Supabase pausa el proyecto tras ~7 días de "inactividad".
+# Intentamos evitar la pausa dos veces y las dos fallaron:
+#   v1 (2026-07): SELECT por la API REST  -> se pausó igual el 2026-07-14.
+#   v2 (2026-08): UPDATE por la API REST  -> se pausó igual el 2026-08-21 Y el
+#                 2026-08-31, con corridas exitosas el 24, 26 y 28 de agosto.
+# Conclusión: Supabase NO cuenta las llamadas a su API REST como actividad.
+#
+# Así que dejamos de pelear contra la pausa y automatizamos la CURA: en vez de
+# adivinar qué cuenta como actividad, miramos el estado real del proyecto por
+# la Management API y, si está pausado, pedimos la restauración.
+#
+# REQUISITO: el secreto SUPABASE_ACCESS_TOKEN en
+# Settings > Secrets and variables > Actions del repo.
+# Se genera en https://supabase.com/dashboard/account/tokens
+#
+# OJO: GitHub deshabilita los workflows programados si el repo pasa 60 días sin
+# actividad. Si el repo queda quieto mucho tiempo, revisar que siga habilitado.
+
+name: Supabase - vigilar y despertar
+
+on:
+  schedule:
+    # Cada 3 horas. En el peor caso la app queda caída ~3 h más lo que tarde
+    # la restauración (unos minutos).
+    - cron: '0 */3 * * *'
+  workflow_dispatch: {}
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Revisar estado y restaurar si hace falta
+        env:
+          PROJECT_REF: prhplqidmqdbkvpcimnf
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TOKEN}" ]; then
+            echo "::error::Falta el secreto SUPABASE_ACCESS_TOKEN. Ver el comentario de arriba."
+            exit 1
+          fi
+
+          api() {
+            curl -sS -w '\n%{http_code}' \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              "$@"
+          }
+
+          # --- 1. Consultar el estado del proyecto -------------------------
+          respuesta=$(api "https://api.supabase.com/v1/projects/${PROJECT_REF}")
+          cuerpo=$(echo "$respuesta" | sed '$d')
+          codigo=$(echo "$respuesta" | tail -n1)
+
+          if [ "$codigo" != "200" ]; then
+            echo "::error::La Management API respondió $codigo al consultar el proyecto."
+            echo "Respuesta: $cuerpo"
+            echo "Si es 401, el token venció o es inválido: regenerarlo y actualizar el secreto."
+            exit 1
+          fi
+
+          estado=$(echo "$cuerpo" | grep -o '"status"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/' || true)
+          echo "Estado del proyecto: ${estado:-desconocido}"
+
+          # --- 2. Actuar según el estado ----------------------------------
+          case "$estado" in
+            ACTIVE_HEALTHY)
+              echo "Todo bien, el proyecto está despierto. Nada que hacer."
+              exit 0
+              ;;
+            COMING_UP|RESTORING|RESTARTING|UPGRADING|RESIZING)
+              echo "El proyecto ya está arrancando ($estado). Esperamos a la próxima corrida."
+              exit 0
+              ;;
+            INACTIVE|PAUSE_FAILED)
+              echo "El proyecto está pausado. Pidiendo la restauración..."
+              ;;
+            *)
+              echo "::warning::Estado inesperado: '$estado'. No toco nada por las dudas."
+              echo "Respuesta completa: $cuerpo"
+              exit 0
+              ;;
+          esac
+
+          # --- 3. Restaurar ------------------------------------------------
+          respuesta=$(api -X POST "https://api.supabase.com/v1/projects/${PROJECT_REF}/restore" -d '{}')
+          cuerpo=$(echo "$respuesta" | sed '$d')
+          codigo=$(echo "$respuesta" | tail -n1)
+
+          echo "Restauración -> HTTP $codigo"
+          echo "Respuesta: $cuerpo"
+
+          # 200/201 = aceptada. 204 = sin contenido pero OK.
+          case "$codigo" in
+            200|201|202|204)
+              echo "::notice::Restauración pedida. El proyecto debería estar arriba en unos minutos."
+              ;;
+            *)
+              echo "::error::No se pudo restaurar (HTTP $codigo). Hay que entrar al panel a mano:"
+              echo "https://supabase.com/dashboard/project/${PROJECT_REF}"
+              exit 1
+              ;;
+          esac
