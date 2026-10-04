@@ -16,6 +16,10 @@
 # Settings > Secrets and variables > Actions del repo.
 # Se genera en https://supabase.com/dashboard/account/tokens
 #
+# VENCIMIENTO: el primer token (creado el 2026-09-03) venció a los 30 días y el
+# vigilante empezó a fallar con 401 el 2026-10-03. Al regenerarlo, elegir el
+# vencimiento más largo que ofrezca Supabase. Si vuelve a dar 401: token vencido.
+#
 # OJO: GitHub deshabilita los workflows programados si el repo pasa 60 días sin
 # actividad. Si el repo queda quieto mucho tiempo, revisar que siga habilitado.
 
@@ -23,9 +27,9 @@ name: Supabase - vigilar y despertar
 
 on:
   schedule:
-    # Cada 3 horas. En el peor caso la app queda caída ~3 h más lo que tarde
-    # la restauración (unos minutos).
-    - cron: '0 */3 * * *'
+    # Cada 1 hora (antes era cada 3; en septiembre eso dejaba la app caída 3-6 h
+    # porque GitHub además demora las corridas programadas). Repo público = gratis.
+    - cron: '0 * * * *'
   workflow_dispatch: {}
 
 jobs:
