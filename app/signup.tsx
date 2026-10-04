@@ -8,7 +8,7 @@ import { StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, View, Text 
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useApp } from '@/contexts/AppContext';
 import { Coords } from '@/lib/geo';
 import { CATEGORIES } from '@/lib/categories';
@@ -17,7 +17,13 @@ import { Brand, Type, Radius } from '@/constants/theme';
 type AccountType = 'client' | 'merchant';
 
 export default function SignupScreen() {
-  const [accountType, setAccountType] = useState<AccountType>('client');
+  // Los botones que dicen "comercio" abren /signup?tipo=comercio para que la
+  // cuenta de comercio ya venga marcada. Antes siempre arrancaba en "vecino" y
+  // un comerciante apurado terminaba creando una cuenta que no carga precios.
+  const { tipo } = useLocalSearchParams<{ tipo?: string }>();
+  const [accountType, setAccountType] = useState<AccountType>(
+    tipo === 'comercio' ? 'merchant' : 'client'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');

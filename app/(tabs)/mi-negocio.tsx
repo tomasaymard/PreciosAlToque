@@ -75,7 +75,7 @@ export default function MyBusinessScreen() {
           <Text style={[styles.subtitle, { marginTop: Spacing.lg, marginBottom: Spacing.lg }]}>
             Con tu cuenta podés puntuar los comercios que visitás. ¡Gracias por sumarte!
           </Text>
-          <TouchableOpacity style={styles.secondaryButton} onPress={() => router.push('/signup')}>
+          <TouchableOpacity style={styles.secondaryButton} onPress={() => router.push('/signup?tipo=comercio')}>
             <Text style={styles.secondaryButtonText}>También tengo un comercio</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
@@ -97,7 +97,7 @@ export default function MyBusinessScreen() {
           Cargá tus precios y aparecé en el mapa de tu barrio. Los vecinos que buscan tus
           productos te van a encontrar.
         </Text>
-        <TouchableOpacity style={styles.primaryButton} onPress={() => router.push('/signup')}>
+        <TouchableOpacity style={styles.primaryButton} onPress={() => router.push('/signup?tipo=comercio')}>
           <Text style={styles.primaryButtonText}>Registrar mi comercio</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.secondaryButton} onPress={() => router.push('/login')}>

@@ -82,7 +82,7 @@ export default function LoginScreen() {
           </ThemedText>
         </TouchableOpacity>
 
-        <Link href="/signup" asChild>
+        <Link href="/signup?tipo=comercio" asChild>
           <TouchableOpacity style={styles.signupLink}>
             <ThemedText style={styles.signupLinkText}>
               ¿No tenés cuenta? Registrá tu comercio
