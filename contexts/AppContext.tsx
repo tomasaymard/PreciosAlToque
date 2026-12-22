@@ -16,6 +16,7 @@ import { Session, User as AuthUser } from '@supabase/supabase-js';
 import * as Location from 'expo-location';
 import { supabase } from '@/lib/supabase';
 import { Coords, distanceInMeters } from '@/lib/geo';
+import { matchesSearch } from '@/lib/search-text';
 
 // ---------------------------------------------------------------------
 // Tipos que matchean el schema de Supabase
@@ -70,9 +71,26 @@ export type SortBy = 'price' | 'distance';
 
 export type LocationPermission = 'unknown' | 'granted' | 'denied';
 
+export interface NewBusiness {
+  name: string;
+  address: string;
+  coords: Coords | null;
+  category: string | null;
+}
+
+export interface PriceInput {
+  productName: string;
+  price: number;
+  unit: string;
+  category: string | null;
+  subcategory: string | null;
+}
+
 interface AppContextType {
-  // Carga inicial
+  // Carga inicial (datos y sesión guardada)
   loading: boolean;
+  /** true si la última carga falló (sin internet, o el servidor pausado) */
+  loadError: boolean;
 
   // Datos
   businesses: Business[];
@@ -88,11 +106,10 @@ interface AppContextType {
   signUp: (
     email: string,
     password: string,
-    businessName: string,
-    address: string,
-    coords?: Coords | null,
-    category?: string | null
+    business: NewBusiness
   ) => Promise<{ error: string | null; needsEmailConfirmation: boolean }>;
+  /** Suma un comercio a una cuenta que ya existe y todavía no tiene uno */
+  createBusiness: (business: NewBusiness) => Promise<void>;
   /** Registro de cliente: cuenta sin comercio asociado, para puntuar y (a futuro) encargar */
   signUpClient: (
     email: string,
@@ -101,13 +118,10 @@ interface AppContextType {
   signOut: () => Promise<void>;
 
   // CRUD de precios (solo el dueño del negocio puede; lo enforzan las RLS)
-  upsertPrice: (
-    productName: string,
-    price: number,
-    unit: string,
-    category?: string | null,
-    subcategory?: string | null
-  ) => Promise<void>;
+  /** Carga un producto. Si el comercio ya lo tenía, actualiza su precio. */
+  upsertPrice: (input: PriceInput) => Promise<void>;
+  /** Modifica un precio ya cargado, incluido el nombre del producto */
+  updatePrice: (priceId: string, input: PriceInput) => Promise<void>;
   deletePrice: (priceId: string) => Promise<void>;
   /** Fija/actualiza la ubicación del comercio del usuario logueado */
   updateMyBusinessLocation: (coords: Coords) => Promise<void>;
@@ -137,6 +151,24 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+// Supabase devuelve como máximo 1000 filas por consulta y no avisa que cortó.
+// Pedimos de a páginas hasta que una venga incompleta.
+const PAGE_SIZE = 1000;
+
+async function fetchAll<T>(table: 'businesses' | 'prices' | 'ratings'): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const { data, error } = await supabase
+      .from(table)
+      .select('*')
+      .order('id')
+      .range(rows.length, rows.length + PAGE_SIZE - 1);
+    if (error) throw new Error(`${table}: ${error.message}`);
+    rows.push(...(data as T[]));
+    if (data.length < PAGE_SIZE) return rows;
+  }
+}
+
 // ---------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------
@@ -146,13 +178,19 @@ interface AppProviderProps {
 }
 
 export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
-  const [loading, setLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [prices, setPrices] = useState<Price[]>([]);
   const [ratings, setRatings] = useState<Rating[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [userLocation, setUserLocation] = useState<Coords | null>(null);
   const [locationPermission, setLocationPermission] = useState<LocationPermission>('unknown');
+
+  // Esperamos las dos cosas: si solo miráramos los datos, una pantalla podría
+  // creer que no hay sesión cuando en realidad todavía se está leyendo.
+  const loading = dataLoading || !authReady;
 
   const authUser = session?.user ?? null;
   // Buscamos el negocio del usuario logueado dentro de la lista que ya tenemos cargada,
@@ -164,36 +202,32 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   // Trae negocios, precios y puntuaciones desde Supabase. Se llama al montar y
   // después de cualquier cambio (login, signup, upsert, delete, rate).
   const refresh = useCallback(async (): Promise<void> => {
-    const [businessesRes, pricesRes, ratingsRes] = await Promise.all([
-      supabase.from('businesses').select('*').order('name'),
-      supabase.from('prices').select('*').order('updated_at', { ascending: false }),
-      supabase.from('ratings').select('*'),
+    const [businessesRes, pricesRes, ratingsRes] = await Promise.allSettled([
+      fetchAll<Business>('businesses'),
+      fetchAll<Price>('prices'),
+      fetchAll<Rating>('ratings'),
     ]);
 
-    if (businessesRes.error) {
-      console.error('Error cargando negocios:', businessesRes.error.message);
-    } else {
-      setBusinesses(businessesRes.data || []);
+    if (businessesRes.status === 'fulfilled') {
+      setBusinesses(businessesRes.value.sort((a, b) => a.name.localeCompare(b.name, 'es')));
+    }
+    if (pricesRes.status === 'fulfilled') {
+      setPrices(pricesRes.value.sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+    }
+    // Las puntuaciones son un complemento: si fallan, la app sigue sirviendo.
+    if (ratingsRes.status === 'fulfilled') {
+      setRatings(ratingsRes.value);
     }
 
-    if (pricesRes.error) {
-      console.error('Error cargando precios:', pricesRes.error.message);
-    } else {
-      setPrices(pricesRes.data || []);
+    for (const res of [businessesRes, pricesRes, ratingsRes]) {
+      if (res.status === 'rejected') console.warn('Error cargando datos:', res.reason);
     }
-
-    // La tabla ratings puede no existir todavía (si no corrieron el SQL); no
-    // rompemos la app por eso, solo dejamos las puntuaciones vacías.
-    if (ratingsRes.error) {
-      console.warn('Puntuaciones no disponibles:', ratingsRes.error.message);
-    } else {
-      setRatings(ratingsRes.data || []);
-    }
+    setLoadError(businessesRes.status === 'rejected' || pricesRes.status === 'rejected');
   }, []);
 
   // Carga inicial de datos
   useEffect(() => {
-    refresh().finally(() => setLoading(false));
+    refresh().finally(() => setDataLoading(false));
   }, [refresh]);
 
   // Recargar datos cuando la app vuelve del fondo: si un comerciante cambió
@@ -210,9 +244,10 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   // Sincronización con el estado de auth de Supabase
   useEffect(() => {
     // Sesión actual (puede haber una persistida en AsyncStorage de un login previo)
-    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
-      setSession(currentSession);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data: { session: currentSession } }) => setSession(currentSession))
+      .finally(() => setAuthReady(true));
 
     // Escuchar cambios futuros (login, logout, refresh de token)
     const {
@@ -279,13 +314,32 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     return { error: null };
   };
 
+  const insertBusiness = async (ownerId: string, business: NewBusiness): Promise<void> => {
+    const { error } = await supabase.from('businesses').insert({
+      owner_id: ownerId,
+      name: business.name.trim(),
+      address: business.address.trim() || null,
+      lat: business.coords?.lat ?? null,
+      lon: business.coords?.lon ?? null,
+      category: business.category,
+    });
+    if (error) {
+      throw new Error(translateDbError(error, 'Tu cuenta ya tiene un comercio.'));
+    }
+    await refresh();
+  };
+
+  const createBusiness = async (business: NewBusiness): Promise<void> => {
+    if (!authUser) {
+      throw new Error('Tenés que iniciar sesión para registrar un comercio.');
+    }
+    await insertBusiness(authUser.id, business);
+  };
+
   const signUp = async (
     email: string,
     password: string,
-    businessName: string,
-    address: string,
-    coords?: Coords | null,
-    category?: string | null
+    business: NewBusiness
   ): Promise<{ error: string | null; needsEmailConfirmation: boolean }> => {
     // 1. Crear la cuenta de usuario en Supabase Auth
     const { data, error } = await supabase.auth.signUp({ email, password });
@@ -299,9 +353,8 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     // Si Supabase tiene "Confirm email" activado, signUp no crea sesión —
     // el usuario tiene que clickear el link del mail antes de poder hacer nada.
     // En ese caso, NO podemos crear el negocio acá porque la RLS lo va a
-    // rechazar (auth.uid() es null). Avisamos para que el usuario confirme y
-    // después complete el alta en otra pantalla, o desactivá email confirmation
-    // en el dashboard de Supabase para desarrollo.
+    // rechazar (auth.uid() es null). Avisamos para que el usuario confirme: al
+    // ingresar, el panel le ofrece completar los datos del comercio.
     if (!data.session) {
       return {
         error: null,
@@ -310,24 +363,15 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     }
 
     // 2. Crear el negocio asociado (auth.uid() ya es el nuevo usuario)
-    const { error: businessError } = await supabase.from('businesses').insert({
-      owner_id: data.user.id,
-      name: businessName.trim(),
-      address: address.trim() || null,
-      lat: coords?.lat ?? null,
-      lon: coords?.lon ?? null,
-      category: category ?? null,
-    });
-
-    if (businessError) {
+    try {
+      await insertBusiness(data.user.id, business);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : 'Probá de nuevo.';
       return {
-        error: 'Cuenta creada, pero no se pudo crear el negocio: ' + businessError.message,
+        error: `Tu cuenta se creó, pero no pudimos registrar el comercio: ${reason} Ingresá con tu email para completarlo.`,
         needsEmailConfirmation: false,
       };
     }
-
-    // 3. Refrescar para que aparezca el negocio recién creado en la lista
-    await refresh();
 
     return { error: null, needsEmailConfirmation: false };
   };
@@ -352,13 +396,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     await supabase.auth.signOut();
   };
 
-  const upsertPrice = async (
-    productName: string,
-    price: number,
-    unit: string,
-    category?: string | null,
-    subcategory?: string | null
-  ): Promise<void> => {
+  const upsertPrice = async (input: PriceInput): Promise<void> => {
     if (!myBusiness) {
       throw new Error('No tenés un negocio asociado a tu cuenta.');
     }
@@ -366,40 +404,52 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     // El trigger en la DB normaliza product_name a minúsculas y trim.
     // El unique index (business_id, product_name) hace que el upsert
     // reemplace si ya hay un precio para ese producto en este negocio.
-    const payload = {
-      business_id: myBusiness.id,
-      product_name: productName,
-      price,
-      unit,
-      category: category ?? null,
-      subcategory: subcategory ?? null,
-    };
+    // En ese caso, si no eligieron categoría conservamos la que ya tenía:
+    // actualizar un precio no tiene que borrarla.
+    const productName = input.productName.trim().toLowerCase();
+    const existing = prices.find(
+      (p) => p.business_id === myBusiness.id && p.product_name === productName
+    );
+    const { category, subcategory } = input.category || !existing ? input : existing;
 
-    let { error } = await supabase
-      .from('prices')
-      .upsert(payload, { onConflict: 'business_id,product_name' });
-
-    // Tolerancia: si la DB todavía no tiene las columnas de categoría (no
-    // corrieron product_categories.sql), reintentamos sin ellas para no
-    // bloquear la carga de precios.
-    if (error && /category/i.test(error.message) && /column|schema/i.test(error.message)) {
-      const { category: _c, subcategory: _s, ...withoutCategories } = payload;
-      ({ error } = await supabase
-        .from('prices')
-        .upsert(withoutCategories, { onConflict: 'business_id,product_name' }));
-    }
-
+    const { error } = await supabase.from('prices').upsert(
+      {
+        business_id: myBusiness.id,
+        product_name: productName,
+        price: input.price,
+        unit: input.unit,
+        category,
+        subcategory,
+      },
+      { onConflict: 'business_id,product_name' }
+    );
     if (error) {
-      throw new Error(error.message);
+      throw new Error(translateDbError(error));
     }
+    await refresh();
+  };
 
+  const updatePrice = async (priceId: string, input: PriceInput): Promise<void> => {
+    const { error } = await supabase
+      .from('prices')
+      .update({
+        product_name: input.productName,
+        price: input.price,
+        unit: input.unit,
+        category: input.category,
+        subcategory: input.subcategory,
+      })
+      .eq('id', priceId);
+    if (error) {
+      throw new Error(translateDbError(error, 'Ya tenés otro producto cargado con ese nombre.'));
+    }
     await refresh();
   };
 
   const deletePrice = async (priceId: string): Promise<void> => {
     const { error } = await supabase.from('prices').delete().eq('id', priceId);
     if (error) {
-      throw new Error(error.message);
+      throw new Error(translateDbError(error));
     }
     await refresh();
   };
@@ -416,7 +466,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       .update({ lat: coords.lat, lon: coords.lon })
       .eq('id', myBusiness.id);
     if (error) {
-      throw new Error(error.message);
+      throw new Error(translateDbError(error));
     }
     await refresh();
   };
@@ -430,7 +480,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       .update({ category })
       .eq('id', myBusiness.id);
     if (error) {
-      throw new Error(error.message);
+      throw new Error(translateDbError(error));
     }
     await refresh();
   };
@@ -469,7 +519,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
         { onConflict: 'business_id,user_id' }
       );
     if (error) {
-      throw new Error(error.message);
+      throw new Error(translateDbError(error));
     }
     await refresh();
   };
@@ -484,9 +534,8 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     // Si nos pasan coords explícitas las usamos; si no, las del estado.
     const loc = locationOverride !== undefined ? locationOverride : userLocation;
 
-    const normalizedTerm = term.toLowerCase().trim();
     const matched = prices
-      .filter((p) => p.product_name.includes(normalizedTerm))
+      .filter((p) => matchesSearch(p.product_name, term))
       .map((p): PriceWithBusiness | null => {
         const business = businesses.find((b) => b.id === p.business_id);
         if (!business) return null;
@@ -520,6 +569,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
 
   const value: AppContextType = {
     loading,
+    loadError,
     businesses,
     prices,
     refresh,
@@ -528,9 +578,11 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     myBusiness,
     signIn,
     signUp,
+    createBusiness,
     signUpClient,
     signOut,
     upsertPrice,
+    updatePrice,
     deletePrice,
     updateMyBusinessLocation,
     updateMyBusinessCategory,
@@ -558,9 +610,32 @@ export const useApp = (): AppContextType => {
 // Helpers
 // ---------------------------------------------------------------------
 
+const OFFLINE_MESSAGE = 'No pudimos conectarnos. Revisá tu conexión a internet y probá de nuevo.';
+
+function isNetworkError(message: string): boolean {
+  return /failed to fetch|network request failed|networkerror|load failed/i.test(message);
+}
+
+/** Traduce los errores de la base a español. duplicate: qué decir si ya existía. */
+function translateDbError(
+  error: { message: string; code?: string },
+  duplicate = 'Ya existe un registro igual.'
+): string {
+  if (error.code === '23505') return duplicate;
+  if (error.code === '42501') return 'Tu cuenta no tiene permiso para hacer ese cambio.';
+  if (isNetworkError(error.message)) return OFFLINE_MESSAGE;
+  return error.message;
+}
+
 /** Traduce mensajes de error de Supabase Auth a español */
 function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
+  if (isNetworkError(message)) {
+    return OFFLINE_MESSAGE;
+  }
+  if (lower.includes('rate limit')) {
+    return 'Hubo demasiados intentos seguidos. Esperá unos minutos y probá de nuevo.';
+  }
   if (lower.includes('invalid login credentials')) {
     return 'Email o contraseña incorrectos.';
   }

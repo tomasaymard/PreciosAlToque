@@ -42,9 +42,9 @@ export default function RootLayout() {
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-          <Stack.Screen name="login" options={{ title: 'Acceso Comercios' }} />
-          <Stack.Screen name="signup" options={{ title: 'Registrar Comercio' }} />
-          <Stack.Screen name="admin" options={{ title: 'Administración' }} />
+          <Stack.Screen name="login" options={{ title: 'Ingresar' }} />
+          <Stack.Screen name="signup" options={{ title: 'Crear cuenta' }} />
+          <Stack.Screen name="admin" options={{ title: 'Mi comercio' }} />
         </Stack>
         <StatusBar style="auto" />
       </ThemeProvider>

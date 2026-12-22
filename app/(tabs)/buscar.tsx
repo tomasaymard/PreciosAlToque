@@ -8,7 +8,6 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
-  Alert,
   RefreshControl,
   View,
   Text,
@@ -17,8 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { Link } from 'expo-router';
 
 import { useApp, PriceWithBusiness, SortBy, BusinessRating } from '@/contexts/AppContext';
+import { showAlert } from '@/lib/alert';
 import { Brand, Type, Radius, Spacing } from '@/constants/theme';
 import { formatDistance } from '@/lib/geo';
+import { formatPrice, isStale, lowestPriceByUnit, perUnit } from '@/lib/price';
 import {
   PRODUCT_CATEGORIES,
   productCategoryLabel,
@@ -49,7 +50,7 @@ const PriceCard: React.FC<PriceCardProps> = ({ item, isBestPrice, rating }) => (
   <View style={[styles.card, isBestPrice && styles.cardBest]}>
     {isBestPrice && (
       <View style={styles.bestBadge}>
-        <Text style={styles.bestBadgeText}>Mejor precio</Text>
+        <Text style={styles.bestBadgeText}>Mejor precio {perUnit(item.unit)}</Text>
       </View>
     )}
     <View style={styles.cardRow}>
@@ -57,7 +58,7 @@ const PriceCard: React.FC<PriceCardProps> = ({ item, isBestPrice, rating }) => (
         {item.business.name}
       </Text>
       <Text style={[styles.cardPrice, isBestPrice && styles.cardPriceBest]}>
-        ${item.price.toLocaleString('es-AR')}
+        {formatPrice(item.price)}
       </Text>
     </View>
     <View style={styles.cardRow}>
@@ -80,8 +81,15 @@ const PriceCard: React.FC<PriceCardProps> = ({ item, isBestPrice, rating }) => (
     <View style={styles.cardFooter}>
       <StarRating value={rating.average} count={rating.count} size={13} />
       <View style={styles.cardFooterRight}>
-        <Ionicons name="time-outline" size={13} color={Brand.textMuted} />
-        <Text style={styles.cardUpdated}>{formatUpdatedAt(item.updated_at)}</Text>
+        <Ionicons
+          name="time-outline"
+          size={13}
+          color={isStale(item.updated_at) ? Brand.accentDark : Brand.textMuted}
+        />
+        <Text style={[styles.cardUpdated, isStale(item.updated_at) && styles.cardStale]}>
+          {formatUpdatedAt(item.updated_at)}
+          {isStale(item.updated_at) ? ' · puede haber cambiado' : ''}
+        </Text>
       </View>
     </View>
   </View>
@@ -97,12 +105,17 @@ const RADIUS_OPTIONS: { label: string; value: number | null }[] = [
 
 export default function SearchScreen() {
   const [searchTerm, setSearchTerm] = useState('');
-  const [results, setResults] = useState<PriceWithBusiness[]>([]);
+  // Lo último que se buscó. Los resultados se calculan a partir de esto en cada
+  // render, así siempre coinciden con los datos y la ubicación actuales.
+  const [submittedTerm, setSubmittedTerm] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>('price');
   const [radius, setRadius] = useState<number | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
-  const { searchPrices, refresh, loading, userLocation, requestLocation, getBusinessRating } = useApp();
+  const { searchPrices, refresh, loading, loadError, userLocation, requestLocation, getBusinessRating } =
+    useApp();
+
+  const results = searchPrices(submittedTerm, sortBy);
 
   // Resultados visibles según el radio elegido. Los que no tienen distancia
   // (comercio sin coordenadas o sin permiso de ubicación) solo se muestran
@@ -116,56 +129,40 @@ export default function SearchScreen() {
     ? withinRadius.filter((r) => r.category === categoryFilter)
     : withinRadius;
 
+  const lowestPrices = lowestPriceByUnit(visibleResults);
+
   // Categorías presentes en los resultados actuales (para los chips de filtro)
   const resultCategories = PRODUCT_CATEGORIES.filter((c) =>
     results.some((r) => r.category === c.key)
   );
 
-  const handleSearch = (overrideSort?: SortBy) => {
+  const handleSearch = () => {
     if (!searchTerm.trim()) {
-      Alert.alert('Atención', 'Ingresá un producto para buscar.');
+      showAlert('Atención', 'Ingresá un producto para buscar.');
       return;
     }
-    const searchResults = searchPrices(searchTerm, overrideSort ?? sortBy);
-    setResults(searchResults);
+    setCategoryFilter(null);
+    setSubmittedTerm(searchTerm.trim());
   };
 
   const handleChangeSort = async (newSort: SortBy) => {
-    // Coords en variable local para evitar el stale closure del primer
-    // "ordenar por cercanía" después de otorgar el permiso.
-    let loc = userLocation;
-    if (newSort === 'distance' && !loc) {
-      loc = await requestLocation();
-      if (!loc) {
-        Alert.alert(
-          'Ubicación no disponible',
-          'Para ordenar por cercanía necesitamos acceso a tu ubicación. Podés activarlo en los permisos de la app.'
-        );
-        return;
-      }
+    if (newSort === 'distance' && !userLocation && !(await requestLocation())) {
+      showAlert(
+        'Ubicación no disponible',
+        'Para ordenar por cercanía necesitamos acceso a tu ubicación. Podés activarlo en los permisos de la app.'
+      );
+      return;
     }
     setSortBy(newSort);
-    if (searchTerm.trim()) {
-      setResults(searchPrices(searchTerm, newSort, loc));
-    }
   };
 
   const handleChangeRadius = async (newRadius: number | null) => {
-    // Para filtrar por radio necesitamos la ubicación (mismo patrón que Cercanía)
-    let loc = userLocation;
-    if (newRadius != null && !loc) {
-      loc = await requestLocation();
-      if (!loc) {
-        Alert.alert(
-          'Ubicación no disponible',
-          'Para filtrar por radio necesitamos acceso a tu ubicación. Podés activarlo en los permisos de la app.'
-        );
-        return;
-      }
-      // Recalcular distancias de la búsqueda activa con la ubicación recién obtenida
-      if (searchTerm.trim()) {
-        setResults(searchPrices(searchTerm, sortBy, loc));
-      }
+    if (newRadius != null && !userLocation && !(await requestLocation())) {
+      showAlert(
+        'Ubicación no disponible',
+        'Para filtrar por radio necesitamos acceso a tu ubicación. Podés activarlo en los permisos de la app.'
+      );
+      return;
     }
     setRadius(newRadius);
   };
@@ -173,15 +170,13 @@ export default function SearchScreen() {
   const handleRefresh = async () => {
     setRefreshing(true);
     await refresh();
-    if (searchTerm.trim()) {
-      setResults(searchPrices(searchTerm, sortBy));
-    }
     setRefreshing(false);
   };
 
   return (
     <ScrollView
       style={styles.container}
+      keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
     >
       {/* Header */}
@@ -203,10 +198,10 @@ export default function SearchScreen() {
             onChangeText={setSearchTerm}
             placeholderTextColor={Brand.textMuted}
             returnKeyType="search"
-            onSubmitEditing={() => handleSearch()}
+            onSubmitEditing={handleSearch}
           />
         </View>
-        <TouchableOpacity style={styles.searchButton} onPress={() => handleSearch()}>
+        <TouchableOpacity style={styles.searchButton} onPress={handleSearch}>
           <Text style={styles.searchButtonText}>Buscar precios</Text>
         </TouchableOpacity>
 
@@ -249,7 +244,7 @@ export default function SearchScreen() {
 
         {/* Categoría (solo si los resultados traen categorías) */}
         {resultCategories.length > 0 && (
-          <View style={[styles.sortRow, { flexWrap: 'wrap' }]}>
+          <View style={styles.sortRow}>
             <Text style={styles.sortLabel}>Categoría:</Text>
             <TouchableOpacity
               style={[styles.chip, categoryFilter === null && styles.chipActive]}
@@ -277,9 +272,9 @@ export default function SearchScreen() {
 
       {/* Resultados */}
       <View style={styles.resultsSection}>
-        {searchTerm.trim() !== '' && (
+        {submittedTerm !== '' && (
           <Text style={styles.resultsTitle}>
-            Resultados para <Text style={styles.resultsTerm}>{searchTerm.trim()}</Text>
+            Resultados para <Text style={styles.resultsTerm}>{submittedTerm}</Text>
           </Text>
         )}
 
@@ -293,22 +288,34 @@ export default function SearchScreen() {
               <PriceCard
                 key={item.id}
                 item={item}
-                isBestPrice={item.price === Math.min(...visibleResults.map((r) => r.price))}
+                isBestPrice={item.price === lowestPrices.get(item.unit)}
                 rating={getBusinessRating(item.business.id)}
               />
             ))}
           </View>
+        ) : loadError ? (
+          <View style={styles.placeholder}>
+            <Ionicons name="cloud-offline-outline" size={26} color={Brand.textMuted} />
+            <Text style={styles.placeholderText}>
+              No pudimos cargar los precios. Revisá tu conexión a internet.
+            </Text>
+            <TouchableOpacity style={styles.searchButton} onPress={handleRefresh} disabled={refreshing}>
+              <Text style={styles.searchButtonText}>
+                {refreshing ? 'Cargando...' : 'Probar de nuevo'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         ) : results.length > 0 ? (
           <View style={styles.placeholder}>
             <Text style={styles.placeholderText}>
-              Hay precios para “{searchTerm}”, pero ninguno pasa los filtros elegidos
+              Hay precios para “{submittedTerm}”, pero ninguno pasa los filtros elegidos
               (radio o categoría). Probá ampliarlos.
             </Text>
           </View>
-        ) : searchTerm ? (
+        ) : submittedTerm ? (
           <View style={styles.placeholder}>
             <Text style={styles.placeholderText}>
-              No encontramos precios para “{searchTerm}”. Probá con otro nombre.
+              No encontramos precios para “{submittedTerm}”. Probá con otro nombre.
             </Text>
           </View>
         ) : (
@@ -324,9 +331,9 @@ export default function SearchScreen() {
       {/* Pie */}
       <View style={styles.footer}>
         <Link href="/login">
-          <Text style={styles.merchantLink}>¿Tenés un comercio? Sumalo acá</Text>
+          <Text style={styles.merchantLink}>¿Tenés un comercio o una cuenta? Ingresá acá</Text>
         </Link>
-        <Text style={styles.footerText}>Datos cargados por vecinos y comercios.</Text>
+        <Text style={styles.footerText}>Precios cargados por los comercios.</Text>
       </View>
     </ScrollView>
   );
@@ -392,6 +399,7 @@ const styles = StyleSheet.create({
   },
   sortRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     marginTop: Spacing.md,
     gap: Spacing.sm,
@@ -521,6 +529,9 @@ const styles = StyleSheet.create({
     fontFamily: Type.regular,
     fontSize: 11.5,
     color: Brand.textMuted,
+  },
+  cardStale: {
+    color: Brand.accentDark,
   },
   placeholder: {
     backgroundColor: Brand.surface,

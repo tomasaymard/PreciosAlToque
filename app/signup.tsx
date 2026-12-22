@@ -4,14 +4,14 @@
 // - Comercio: además pide nombre, dirección y ubicación, y crea el business.
 
 import React, { useState } from 'react';
-import { StyleSheet, TextInput, TouchableOpacity, Alert, ScrollView, View, Text } from 'react-native';
+import { StyleSheet, TextInput, TouchableOpacity, ScrollView, View, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApp } from '@/contexts/AppContext';
-import { Coords } from '@/lib/geo';
-import { CATEGORIES } from '@/lib/categories';
+import { BusinessFields, EMPTY_BUSINESS } from '@/components/business-fields';
+import { showAlert } from '@/lib/alert';
 import { Brand, Type, Radius } from '@/constants/theme';
 
 type AccountType = 'client' | 'merchant';
@@ -26,43 +26,21 @@ export default function SignupScreen() {
   );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [businessName, setBusinessName] = useState('');
-  const [address, setAddress] = useState('');
-  const [category, setCategory] = useState<string | null>(null);
-  const [coords, setCoords] = useState<Coords | null>(null);
-  const [capturingLocation, setCapturingLocation] = useState(false);
+  const [business, setBusiness] = useState(EMPTY_BUSINESS);
   const [isLoading, setIsLoading] = useState(false);
-  const { signUp, signUpClient, requestLocation, userLocation } = useApp();
-
-  const handleCaptureLocation = async () => {
-    setCapturingLocation(true);
-    try {
-      const coords = await requestLocation();
-      if (coords) {
-        setCoords(coords);
-        Alert.alert('Ubicación capturada', 'Tomamos tu ubicación actual como la del comercio.');
-      } else {
-        Alert.alert(
-          'No pudimos obtener tu ubicación',
-          'Revisá que el GPS esté activado y que le diste permiso de ubicación a la app.'
-        );
-      }
-    } finally {
-      setCapturingLocation(false);
-    }
-  };
+  const { signUp, signUpClient } = useApp();
 
   const handleSignup = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Atención', 'Email y contraseña son obligatorios.');
+      showAlert('Atención', 'Email y contraseña son obligatorios.');
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Atención', 'La contraseña tiene que tener al menos 6 caracteres.');
+      showAlert('Atención', 'La contraseña tiene que tener al menos 6 caracteres.');
       return;
     }
-    if (accountType === 'merchant' && !businessName.trim()) {
-      Alert.alert('Atención', 'El nombre del comercio es obligatorio.');
+    if (accountType === 'merchant' && !business.name.trim()) {
+      showAlert('Atención', 'El nombre del comercio es obligatorio.');
       return;
     }
 
@@ -70,16 +48,16 @@ export default function SignupScreen() {
     try {
       const result =
         accountType === 'merchant'
-          ? await signUp(email.trim(), password, businessName, address, coords ?? userLocation, category)
+          ? await signUp(email.trim(), password, business)
           : await signUpClient(email.trim(), password);
 
       if (result.error) {
-        Alert.alert('No se pudo registrar', result.error);
+        showAlert('No se pudo registrar', result.error);
         return;
       }
 
       if (result.needsEmailConfirmation) {
-        Alert.alert(
+        showAlert(
           'Confirmá tu email',
           'Te enviamos un email para verificar tu cuenta. Hacé clic en el link y después volvé a ingresar.',
           [{ text: 'OK', onPress: () => router.replace('/login') }]
@@ -88,23 +66,23 @@ export default function SignupScreen() {
       }
 
       if (accountType === 'merchant') {
-        Alert.alert('¡Bienvenido!', 'Tu comercio fue registrado. Ya podés cargar precios.', [
+        showAlert('¡Bienvenido!', 'Tu comercio fue registrado. Ya podés cargar precios.', [
           { text: 'OK', onPress: () => router.replace('/admin') },
         ]);
       } else {
-        Alert.alert('¡Listo!', 'Tu cuenta está creada. Ya podés puntuar comercios.', [
+        showAlert('¡Listo!', 'Tu cuenta está creada. Ya podés puntuar comercios.', [
           { text: 'OK', onPress: () => router.replace('/(tabs)') },
         ]);
       }
-    } catch (e) {
-      Alert.alert('Error', 'Ocurrió un error inesperado. Probá de nuevo.');
+    } catch {
+      showAlert('Error', 'Ocurrió un error inesperado. Probá de nuevo.');
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
       <ThemedView style={styles.signupContainer}>
         <ThemedText style={styles.title}>Crear cuenta</ThemedText>
 
@@ -166,83 +144,13 @@ export default function SignupScreen() {
             placeholder="Elegí una contraseña"
             placeholderTextColor={Brand.textMuted}
             secureTextEntry
+            autoComplete="new-password"
             editable={!isLoading}
           />
         </ThemedView>
 
         {accountType === 'merchant' && (
-          <>
-            <ThemedView style={styles.formGroup}>
-              <ThemedText style={styles.label}>Nombre del comercio</ThemedText>
-              <TextInput
-                style={styles.input}
-                value={businessName}
-                onChangeText={setBusinessName}
-                placeholder="Ej: Verdulería Don Pepe"
-                placeholderTextColor={Brand.textMuted}
-                editable={!isLoading}
-              />
-            </ThemedView>
-
-            <ThemedView style={styles.formGroup}>
-              <ThemedText style={styles.label}>Rubro</ThemedText>
-              <View style={styles.categoryGrid}>
-                {CATEGORIES.map((c) => {
-                  const active = category === c.key;
-                  return (
-                    <TouchableOpacity
-                      key={c.key}
-                      style={[styles.categoryChip, active && styles.categoryChipActive]}
-                      onPress={() => setCategory(c.key)}
-                      disabled={isLoading}
-                    >
-                      <Ionicons
-                        name={c.icon as any}
-                        size={15}
-                        color={active ? '#ffffff' : Brand.textSecondary}
-                      />
-                      <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>
-                        {c.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </ThemedView>
-
-            <ThemedView style={styles.formGroup}>
-              <ThemedText style={styles.label}>Dirección (opcional)</ThemedText>
-              <TextInput
-                style={styles.input}
-                value={address}
-                onChangeText={setAddress}
-                placeholder="Ej: Av. Corrientes 3000"
-                placeholderTextColor={Brand.textMuted}
-                editable={!isLoading}
-              />
-            </ThemedView>
-
-            <ThemedView style={styles.formGroup}>
-              <ThemedText style={styles.label}>Ubicación del comercio</ThemedText>
-              <ThemedText style={styles.locationHint}>
-                Para que los vecinos te encuentren por cercanía, capturá la ubicación
-                parándote en tu comercio.
-              </ThemedText>
-              <TouchableOpacity
-                style={[styles.locationButton, coords && styles.locationButtonDone]}
-                onPress={handleCaptureLocation}
-                disabled={capturingLocation || isLoading}
-              >
-                <ThemedText style={styles.locationButtonText}>
-                  {capturingLocation
-                    ? 'Obteniendo ubicación...'
-                    : coords
-                    ? '✓ Ubicación capturada (tocá para volver a tomarla)'
-                    : '📍 Usar mi ubicación actual'}
-                </ThemedText>
-              </TouchableOpacity>
-            </ThemedView>
-          </>
+          <BusinessFields value={business} onChange={setBusiness} disabled={isLoading} />
         )}
 
         <TouchableOpacity
@@ -259,7 +167,7 @@ export default function SignupScreen() {
           style={styles.backLink}
           onPress={() => router.replace('/login')}
         >
-          <ThemedText style={styles.backLinkText}>← Volver al login</ThemedText>
+          <ThemedText style={styles.backLinkText}>Ya tengo cuenta: ingresar</ThemedText>
         </TouchableOpacity>
       </ThemedView>
     </ScrollView>
@@ -324,34 +232,6 @@ const styles = StyleSheet.create({
     color: Brand.textMuted,
     textAlign: 'center',
   },
-  categoryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  categoryChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: Radius.md,
-    borderWidth: 1.5,
-    borderColor: Brand.border,
-  },
-  categoryChipActive: {
-    backgroundColor: Brand.primary,
-    borderColor: Brand.primary,
-  },
-  categoryChipText: {
-    fontFamily: Type.regular,
-    fontSize: 12.5,
-    color: Brand.textSecondary,
-  },
-  categoryChipTextActive: {
-    fontFamily: Type.semibold,
-    color: '#ffffff',
-  },
   formGroup: {
     marginBottom: 18,
   },
@@ -369,30 +249,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: Type.regular,
     color: Brand.textPrimary,
-  },
-  locationHint: {
-    fontSize: 12,
-    fontFamily: Type.regular,
-    color: Brand.textMuted,
-    marginBottom: 8,
-  },
-  locationButton: {
-    borderWidth: 1.5,
-    borderColor: Brand.primary,
-    borderRadius: Radius.md,
-    padding: 12,
-    alignItems: 'center',
-    backgroundColor: Brand.primaryFaint,
-  },
-  locationButtonDone: {
-    borderColor: Brand.primaryLight,
-    backgroundColor: Brand.primaryFaint,
-  },
-  locationButtonText: {
-    fontSize: 14,
-    fontFamily: Type.semibold,
-    color: Brand.primaryDark,
-    textAlign: 'center',
   },
   signupButton: {
     backgroundColor: Brand.primary,

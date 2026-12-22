@@ -1,5 +1,5 @@
-// Home de la app: el mapa. (Solo Android/iOS — la versión web liviana está
-// en map-home.web.tsx.)
+// Home de la app: el mapa a pantalla completa. (Solo Android/iOS — la versión
+// web, con mapa arriba y lista abajo, está en map-home.web.tsx.)
 //
 // El mapa es Leaflet + OpenStreetMap dentro de un WebView. Se eligió así
 // porque no requiere clave de API, cuenta de Google ni tarjeta de crédito
@@ -15,22 +15,24 @@
 //   panel o en el mapa) se ven sus productos, precios y puntuación
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, FlatList, Alert, ScrollView } from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { StyleSheet, View, Text, TouchableOpacity, FlatList, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useApp, Business } from '@/contexts/AppContext';
+import { showAlert } from '@/lib/alert';
 import { Brand, Type, Radius, Spacing } from '@/constants/theme';
 import { distanceInMeters, formatDistance } from '@/lib/geo';
 import { CATEGORIES, categoryLabel } from '@/lib/categories';
 import { StarRating } from '@/components/star-rating';
-import { buildMapHtml, DEFAULT_CENTER } from '@/lib/leaflet-map';
+import { LeafletView, type LeafletHandle } from '@/components/leaflet-view';
+import { buildMapHtml, DEFAULT_CENTER, type MapMessage } from '@/lib/leaflet-map';
+import { formatPrice } from '@/lib/price';
 
 export default function MapHomeScreen() {
   const insets = useSafeAreaInsets();
-  const webRef = useRef<WebView>(null);
+  const mapRef = useRef<LeafletHandle>(null);
   // `readyTick` sube cada vez que el mapa avisa que terminó de cargar. Sirve
   // como disparador de los efectos que le mandan datos: si el WebView se
   // recargara por cualquier motivo, los pines se vuelven a enviar solos.
@@ -45,6 +47,7 @@ export default function MapHomeScreen() {
     userLocation,
     requestLocation,
     session,
+    loadError,
     getBusinessRating,
     rateBusiness,
     isMyBusiness,
@@ -52,15 +55,13 @@ export default function MapHomeScreen() {
   const [selected, setSelected] = useState<Business | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
 
-  // Ejecuta código dentro del mapa (el WebView). El `true;` final evita un
-  // warning de react-native-webview en iOS.
-  const runInMap = useCallback((js: string) => {
-    webRef.current?.injectJavaScript(`${js}; true;`);
+  const callMap = useCallback((method: string, ...args: unknown[]) => {
+    mapRef.current?.call(method, ...args);
   }, []);
 
   const handleRate = async (businessId: string, stars: number) => {
     if (!session) {
-      Alert.alert(
+      showAlert(
         'Necesitás una cuenta',
         'Registrate como vecino (gratis) para puntuar comercios.',
         [
@@ -73,7 +74,7 @@ export default function MapHomeScreen() {
     try {
       await rateBusiness(businessId, stars);
     } catch (e: any) {
-      Alert.alert('No se pudo puntuar', e?.message || 'Probá de nuevo.');
+      showAlert('No se pudo puntuar', e?.message || 'Probá de nuevo.');
     }
   };
 
@@ -118,47 +119,42 @@ export default function MapHomeScreen() {
 
   const focusBusiness = (b: Business) => {
     setSelected(b);
-    runInMap(`window.PAT.setSelected(${JSON.stringify(b.id)})`);
+    callMap('setSelected', b.id);
     if (b.lat != null && b.lon != null) {
-      runInMap(`window.PAT.centerOn(${b.lat}, ${b.lon}, 16)`);
+      callMap('centerOn', b.lat, b.lon, 16);
     }
   };
 
   const clearSelection = () => {
     setSelected(null);
-    runInMap('window.PAT.setSelected(null)');
+    callMap('setSelected', null);
   };
 
   const centerOnMe = async () => {
     const coords = userLocation ?? (await requestLocation());
     if (!coords) {
-      Alert.alert(
+      showAlert(
         'Ubicación no disponible',
         'Activá el permiso de ubicación para ver los comercios cerca tuyo.'
       );
       return;
     }
-    runInMap(`window.PAT.centerOn(${coords.lat}, ${coords.lon}, 16)`);
+    callMap('centerOn', coords.lat, coords.lon, 16);
   };
 
   // Mensajes que llegan desde el mapa
-  const handleMessage = (event: WebViewMessageEvent) => {
-    try {
-      const msg = JSON.parse(event.nativeEvent.data);
-      if (msg.type === 'ready') {
-        setMapError(false);
-        setReadyTick((n) => n + 1);
-      } else if (msg.type === 'error') {
-        // Leaflet no cargó (sin internet, o el CDN no respondió)
-        setMapError(true);
-      } else if (msg.type === 'markerPress') {
-        const b = businesses.find((x) => x.id === msg.id);
-        if (b) focusBusiness(b);
-      } else if (msg.type === 'mapPress') {
-        clearSelection();
-      }
-    } catch {
-      // mensaje no reconocido: lo ignoramos
+  const handleMessage = (msg: MapMessage) => {
+    if (msg.type === 'ready') {
+      setMapError(false);
+      setReadyTick((n) => n + 1);
+    } else if (msg.type === 'error') {
+      // Leaflet no cargó (sin internet, o el CDN no respondió)
+      setMapError(true);
+    } else if (msg.type === 'markerPress') {
+      const b = businesses.find((x) => x.id === msg.id);
+      if (b) focusBusiness(b);
+    } else if (msg.type === 'mapPress') {
+      clearSelection();
     }
   };
 
@@ -171,14 +167,14 @@ export default function MapHomeScreen() {
       lon: b.lon as number,
       name: b.name,
     }));
-    runInMap(`window.PAT.setMarkers(${JSON.stringify(data)})`);
-  }, [mapReady, readyTick, businessesWithCoords, runInMap]);
+    callMap('setMarkers', data);
+  }, [mapReady, readyTick, businessesWithCoords, callMap]);
 
   // Sincronizar el punto de "vos estás acá"
   useEffect(() => {
     if (!mapReady || !userLocation) return;
-    runInMap(`window.PAT.setUserLocation(${userLocation.lat}, ${userLocation.lon})`);
-  }, [mapReady, readyTick, userLocation, runInMap]);
+    callMap('setUserLocation', userLocation.lat, userLocation.lon);
+  }, [mapReady, readyTick, userLocation, callMap]);
 
   // Encuadre inicial: que entren el usuario y los comercios más cercanos.
   // Una sola vez, para no pelear con el usuario mientras navega el mapa.
@@ -189,7 +185,7 @@ export default function MapHomeScreen() {
     // así el mapa no queda parado en el Obelisco. No marcamos el encuadre como
     // hecho, para que se reajuste cuando lleguen los comercios.
     if (businessesWithCoords.length === 0) {
-      if (userLocation) runInMap(`window.PAT.centerOn(${userLocation.lat}, ${userLocation.lon}, 15)`);
+      if (userLocation) callMap('centerOn', userLocation.lat, userLocation.lon, 15);
       return;
     }
 
@@ -206,11 +202,11 @@ export default function MapHomeScreen() {
     const coords = userLocation ? [{ lat: userLocation.lat, lon: userLocation.lon }, ...nearest] : nearest;
 
     const timer = setTimeout(() => {
-      runInMap(`window.PAT.fitTo(${JSON.stringify(coords)})`);
+      callMap('fitTo', coords);
       didFitRef.current = true;
     }, 400);
     return () => clearTimeout(timer);
-  }, [mapReady, readyTick, businessesWithCoords, userLocation, runInMap]);
+  }, [mapReady, readyTick, businessesWithCoords, userLocation, callMap]);
 
   // ⚠️ IMPORTANTE: el HTML del mapa se calcula UNA SOLA VEZ. Si se recalculara
   // en cada render (por ejemplo al llegar la ubicación), el WebView recargaría
@@ -224,22 +220,7 @@ export default function MapHomeScreen() {
 
   return (
     <View style={styles.container}>
-      <WebView
-        ref={webRef}
-        style={StyleSheet.absoluteFill}
-        originWhitelist={['*']}
-        // baseUrl le da al HTML un origen https real. Sin esto, en Android el
-        // WebView puede bloquear la descarga de Leaflet desde el CDN.
-        source={{ html: initialHtml, baseUrl: 'https://tile.openstreetmap.org/' }}
-        onMessage={handleMessage}
-        onError={() => setMapError(true)}
-        javaScriptEnabled
-        domStorageEnabled
-        scrollEnabled={false}
-        bounces={false}
-        setSupportMultipleWindows={false}
-        androidLayerType="hardware"
-      />
+      <LeafletView ref={mapRef} html={initialHtml} onMessage={handleMessage} />
 
       {/* Aviso si el mapa no pudo cargar (sin internet, CDN caído). El resto de
           la pantalla sigue funcionando: el panel "Cerca tuyo" no depende del mapa. */}
@@ -358,14 +339,14 @@ export default function MapHomeScreen() {
 
             {selectedPrices.length > 0 ? (
               <FlatList
-                data={selectedPrices.slice(0, 6)}
+                data={selectedPrices}
                 keyExtractor={(p) => p.id}
                 style={{ maxHeight: 180 }}
                 renderItem={({ item }) => (
                   <View style={styles.priceRow}>
                     <Text style={styles.priceProduct}>{item.product_name}</Text>
                     <Text style={styles.priceValue}>
-                      ${item.price.toLocaleString('es-AR')} {item.unit}
+                      {formatPrice(item.price)} {item.unit}
                     </Text>
                   </View>
                 )}
@@ -404,7 +385,11 @@ export default function MapHomeScreen() {
                 </TouchableOpacity>
               )}
               ListEmptyComponent={
-                <Text style={styles.emptyText}>Todavía no hay comercios cargados en la zona.</Text>
+                <Text style={styles.emptyText}>
+                  {loadError
+                    ? 'No pudimos cargar los comercios. Revisá tu conexión a internet.'
+                    : 'Todavía no hay comercios cargados en la zona.'}
+                </Text>
               }
             />
           </>

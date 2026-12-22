@@ -1,5 +1,6 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
+import { Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { HapticTab } from '@/components/haptic-tab';
@@ -23,7 +24,9 @@ export default function TabLayout() {
         headerShown: false,
         tabBarButton: HapticTab,
         tabBarLabelStyle: { fontFamily: Type.semibold, fontSize: 11 },
-        tabBarStyle: { backgroundColor: Brand.surface },
+        // En web la altura por defecto corta las etiquetas. En el celular no se
+        // toca: ahí la calcula la librería según los bordes de la pantalla.
+        tabBarStyle: [{ backgroundColor: Brand.surface }, Platform.OS === 'web' && { height: 60 }],
       }}>
       <Tabs.Screen
         name="index"

@@ -5,11 +5,12 @@
 // Reemplaza al viejo link "Acceso Negocios" escondido en el footer.
 
 import React from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 
 import { useApp } from '@/contexts/AppContext';
+import { showAlert } from '@/lib/alert';
 import { Brand, Type, Radius, Spacing } from '@/constants/theme';
 
 export default function MyBusinessScreen() {
@@ -20,7 +21,7 @@ export default function MyBusinessScreen() {
     : 0;
 
   const handleLogout = () => {
-    Alert.alert('Cerrar sesión', '¿Querés cerrar tu sesión?', [
+    showAlert('Cerrar sesión', '¿Querés cerrar tu sesión?', [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Cerrar sesión',
@@ -75,8 +76,8 @@ export default function MyBusinessScreen() {
           <Text style={[styles.subtitle, { marginTop: Spacing.lg, marginBottom: Spacing.lg }]}>
             Con tu cuenta podés puntuar los comercios que visitás. ¡Gracias por sumarte!
           </Text>
-          <TouchableOpacity style={styles.secondaryButton} onPress={() => router.push('/signup?tipo=comercio')}>
-            <Text style={styles.secondaryButtonText}>También tengo un comercio</Text>
+          <TouchableOpacity style={styles.secondaryButton} onPress={() => router.push('/admin')}>
+            <Text style={styles.secondaryButtonText}>Sumar mi comercio</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
             <Text style={styles.logoutButtonText}>Cerrar sesión</Text>

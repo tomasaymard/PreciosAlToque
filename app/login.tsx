@@ -1,26 +1,32 @@
-import React, { useState, useEffect } from 'react';
-import { StyleSheet, TextInput, TouchableOpacity, Alert } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { StyleSheet, TextInput, TouchableOpacity } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { router, Link } from 'expo-router';
+import { router, useFocusEffect, Link } from 'expo-router';
 import { useApp } from '@/contexts/AppContext';
+import { showAlert } from '@/lib/alert';
 import { Brand, Type, Radius } from '@/constants/theme';
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { session, signIn } = useApp();
+  const { session, loading, myBusiness, signIn } = useApp();
 
-  useEffect(() => {
-    if (session) {
-      router.replace('/admin');
-    }
-  }, [session]);
+  // Solo cuando esta pantalla está a la vista: queda montada debajo del
+  // registro, y si reaccionara desde ahí interrumpiría el alta del comercio.
+  const hasBusiness = !!myBusiness;
+  useFocusEffect(
+    useCallback(() => {
+      if (session && !loading) {
+        router.replace(hasBusiness ? '/admin' : '/mi-negocio');
+      }
+    }, [session, loading, hasBusiness])
+  );
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Atención', 'Por favor completá todos los campos.');
+      showAlert('Atención', 'Por favor completá todos los campos.');
       return;
     }
 
@@ -28,11 +34,11 @@ export default function LoginScreen() {
     try {
       const { error } = await signIn(email.trim(), password);
       if (error) {
-        Alert.alert('Error al ingresar', error);
+        showAlert('Error al ingresar', error);
       }
-      // Si fue exitoso, el useEffect de arriba redirige cuando session cambie
-    } catch (e) {
-      Alert.alert('Error', 'Ocurrió un error inesperado. Probá de nuevo.');
+      // Si fue exitoso, el efecto de arriba redirige cuando session cambie
+    } catch {
+      showAlert('Error', 'Ocurrió un error inesperado. Probá de nuevo.');
     } finally {
       setIsLoading(false);
     }
@@ -41,7 +47,7 @@ export default function LoginScreen() {
   return (
     <ThemedView style={styles.container}>
       <ThemedView style={styles.loginContainer}>
-        <ThemedText style={styles.title}>Acceso para comercios</ThemedText>
+        <ThemedText style={styles.title}>Ingresar a tu cuenta</ThemedText>
 
         <ThemedView style={styles.formGroup}>
           <ThemedText style={styles.label}>Email</ThemedText>
@@ -68,6 +74,8 @@ export default function LoginScreen() {
             placeholderTextColor={Brand.textMuted}
             secureTextEntry
             autoComplete="password"
+            returnKeyType="go"
+            onSubmitEditing={handleLogin}
             editable={!isLoading}
           />
         </ThemedView>
@@ -82,10 +90,10 @@ export default function LoginScreen() {
           </ThemedText>
         </TouchableOpacity>
 
-        <Link href="/signup?tipo=comercio" asChild>
+        <Link href="/signup" asChild>
           <TouchableOpacity style={styles.signupLink}>
             <ThemedText style={styles.signupLinkText}>
-              ¿No tenés cuenta? Registrá tu comercio
+              ¿No tenés cuenta? Creá una gratis
             </ThemedText>
           </TouchableOpacity>
         </Link>
