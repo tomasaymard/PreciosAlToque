@@ -1,0 +1,31 @@
+# Revisa cada cambio: tipos, estilo, tests y que la versión web compile.
+name: Verificar
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    env:
+      # Valores de relleno: alcanzan para compilar, no se conecta a la base.
+      EXPO_PUBLIC_SUPABASE_URL: https://ejemplo.supabase.co
+      EXPO_PUBLIC_SUPABASE_KEY: clave-de-ejemplo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Genera expo-env.d.ts y los tipos de las rutas, que no se versionan
+      - run: npx expo customize tsconfig.json
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:web

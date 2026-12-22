@@ -5,11 +5,10 @@
 // tarjeta de crédito.
 //
 // Comunicación con la app:
-//  - App → mapa: se inyecta JavaScript llamando a window.PAT.* (ver funciones
-//    al final del HTML).
-//  - Mapa → app: window.ReactNativeWebView.postMessage con un JSON
-//    { type: 'markerPress', id } cuando se toca un comercio, o
-//    { type: 'ready' } cuando el mapa terminó de cargar.
+//  - App → mapa: se llama a window.PAT.* (ver funciones al final del HTML).
+//  - Mapa → app: un JSON con la forma de MapMessage. En el celular viaja por
+//    ReactNativeWebView; en el navegador, por postMessage a la página.
+// Los dos lados están resueltos en components/leaflet-view(.web).tsx.
 //
 // Nota sobre las imágenes del mapa: se usan los servidores públicos de
 // OpenStreetMap, que son gratuitos pero piden un uso moderado. Para una app
@@ -17,6 +16,13 @@
 // línea del tileLayer por otro proveedor sin tocar nada más.
 
 import { Brand } from '@/constants/theme';
+
+/** Lo que el mapa le avisa a la app */
+export type MapMessage =
+  | { type: 'ready' }
+  | { type: 'error' }
+  | { type: 'mapPress' }
+  | { type: 'markerPress'; id: string };
 
 export interface MapMarkerData {
   id: string;
@@ -34,7 +40,8 @@ export function buildMapHtml(center: { lat: number; lon: number }, zoom = 14): s
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <style>
     html, body, #map { height: 100%; margin: 0; padding: 0; background: #F1EFE8; }
     .pat-pin {
@@ -56,14 +63,21 @@ export function buildMapHtml(center: { lat: number; lon: number }, zoom = 14): s
 <body>
   <div id="map"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-          onerror="window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'error',reason:'leaflet'}))"></script>
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script>
+    function send(payload) {
+      var text = JSON.stringify(payload);
+      if (window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(text);
+      } else {
+        window.parent.postMessage(text, '*');
+      }
+    }
+
     // Si Leaflet no cargó (sin internet o CDN caído), avisamos a la app en vez
     // de dejar la pantalla en blanco sin explicación.
     if (typeof L === 'undefined') {
-      if (window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', reason: 'leaflet' }));
-      }
+      send({ type: 'error' });
       throw new Error('Leaflet no disponible');
     }
 
@@ -79,10 +93,12 @@ export function buildMapHtml(center: { lat: number; lon: number }, zoom = 14): s
     var meMarker = null;
     var selectedId = null;
 
-    function send(payload) {
-      if (window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
-      }
+    // El nombre lo escribe cada comerciante y Leaflet interpreta los textos
+    // como HTML: lo pasamos como texto puro para que nadie pueda meter código.
+    function nameLabel(name) {
+      var el = document.createElement('span');
+      el.textContent = name;
+      return el;
     }
 
     function iconFor(isSelected) {
@@ -108,10 +124,11 @@ export function buildMapHtml(center: { lat: number; lon: number }, zoom = 14): s
         list.forEach(function (b) {
           if (markers[b.id]) {
             markers[b.id].setLatLng([b.lat, b.lon]);
+            markers[b.id].setTooltipContent(nameLabel(b.name));
           } else {
             var m = L.marker([b.lat, b.lon], { icon: iconFor(false) }).addTo(map);
             m.on('click', function () { send({ type: 'markerPress', id: b.id }); });
-            m.bindTooltip(b.name, { direction: 'top', offset: [0, -22] });
+            m.bindTooltip(nameLabel(b.name), { direction: 'top', offset: [0, -22] });
             markers[b.id] = m;
           }
         });

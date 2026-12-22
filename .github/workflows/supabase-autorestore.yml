@@ -20,8 +20,10 @@
 # vigilante empezó a fallar con 401 el 2026-10-03. Al regenerarlo, elegir el
 # vencimiento más largo que ofrezca Supabase. Si vuelve a dar 401: token vencido.
 #
-# OJO: GitHub deshabilita los workflows programados si el repo pasa 60 días sin
-# actividad. Si el repo queda quieto mucho tiempo, revisar que siga habilitado.
+# INACTIVIDAD DEL REPO: GitHub apaga los workflows programados si el repo pasa 60
+# días sin commits. Pasó el 2026-12-04, justo 60 días después del último commit.
+# Por eso el primer paso se vuelve a habilitar a sí mismo en cada corrida, lo que
+# reinicia esa cuenta. Si igual aparece apagado: pestaña Actions > Enable workflow.
 
 name: Supabase - vigilar y despertar
 
@@ -32,10 +34,19 @@ on:
     - cron: '0 * * * *'
   workflow_dispatch: {}
 
+permissions:
+  actions: write # para el paso que se vuelve a habilitar a sí mismo
+
 jobs:
   vigilar:
     runs-on: ubuntu-latest
     steps:
+      - name: Evitar que GitHub apague este workflow por inactividad
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/supabase-autorestore.yml/enable"
+
       - name: Revisar estado y restaurar si hace falta
         env:
           PROJECT_REF: prhplqidmqdbkvpcimnf

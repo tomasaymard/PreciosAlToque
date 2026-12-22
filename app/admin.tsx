@@ -1,23 +1,32 @@
-import React, { useState, useEffect } from 'react';
-import { StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, View } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { StyleSheet, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
 import { useApp, Price } from '@/contexts/AppContext';
+import { BusinessFields, EMPTY_BUSINESS } from '@/components/business-fields';
 import { CATEGORIES } from '@/lib/categories';
+import { formatPrice, isStale, parsePrice, priceToInput } from '@/lib/price';
 import {
   PRODUCT_CATEGORIES,
   productCategoryLabel,
   productSubcategoryLabel,
 } from '@/lib/product-categories';
+import { showAlert } from '@/lib/alert';
 import { Brand, Type, Radius } from '@/constants/theme';
 
+const DEFAULT_UNIT = 'el kilo';
+
 export default function AdminScreen() {
+  const scrollRef = useRef<ScrollView>(null);
+  // El precio que se está editando, o null si se está cargando uno nuevo
+  const [editing, setEditing] = useState<Price | null>(null);
+  const [newBusiness, setNewBusiness] = useState(EMPTY_BUSINESS);
   const [productName, setProductName] = useState('');
   const [productPrice, setProductPrice] = useState('');
-  const [productUnit, setProductUnit] = useState('el kilo');
+  const [productUnit, setProductUnit] = useState(DEFAULT_UNIT);
   const [productCategory, setProductCategory] = useState<string | null>(null);
   const [productSubcategory, setProductSubcategory] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -28,7 +37,9 @@ export default function AdminScreen() {
     authUser,
     myBusiness,
     prices,
+    createBusiness,
     upsertPrice,
+    updatePrice,
     deletePrice,
     updateMyBusinessLocation,
     updateMyBusinessCategory,
@@ -44,16 +55,16 @@ export default function AdminScreen() {
     try {
       const coords = await requestLocation();
       if (!coords) {
-        Alert.alert(
+        showAlert(
           'Ubicación no disponible',
           'Activá el GPS y el permiso de ubicación, parate en tu comercio y probá de nuevo.'
         );
         return;
       }
       await updateMyBusinessLocation(coords);
-      Alert.alert('Listo', 'Tu comercio ya aparece en el mapa en esta ubicación.');
+      showAlert('Listo', 'Tu comercio ya aparece en el mapa en esta ubicación.');
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'No se pudo guardar la ubicación.');
+      showAlert('Error', e?.message || 'No se pudo guardar la ubicación.');
     } finally {
       setSavingLocation(false);
     }
@@ -71,44 +82,79 @@ export default function AdminScreen() {
     ? prices.filter((p) => p.business_id === myBusiness.id)
     : [];
 
+  const parsedPrice = parsePrice(productPrice);
+
+  const resetForm = () => {
+    setEditing(null);
+    setProductName('');
+    setProductPrice('');
+    setProductUnit(DEFAULT_UNIT);
+    setProductCategory(null);
+    setProductSubcategory(null);
+  };
+
+  const startEditing = (price: Price) => {
+    setEditing(price);
+    setProductName(price.product_name);
+    setProductPrice(priceToInput(price.price));
+    setProductUnit(price.unit);
+    setProductCategory(price.category);
+    setProductSubcategory(price.subcategory);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
   const handleSubmit = async () => {
     if (!productName.trim() || !productPrice.trim()) {
-      Alert.alert('Atención', 'Completá nombre del producto y precio.');
+      showAlert('Atención', 'Completá nombre del producto y precio.');
+      return;
+    }
+    if (parsedPrice == null) {
+      showAlert('Atención', 'No entendimos el precio. Escribilo así: 1500 o 1.500,50');
       return;
     }
 
-    const price = parseFloat(productPrice.replace(',', '.'));
-    if (isNaN(price) || price <= 0) {
-      Alert.alert('Atención', 'Ingresá un precio válido (número mayor a 0).');
-      return;
-    }
-
-    if (!myBusiness) {
-      Alert.alert(
-        'Error',
-        'No encontramos un comercio asociado a tu cuenta. Cerrá sesión y registrate de nuevo.'
-      );
-      return;
-    }
+    const input = {
+      productName,
+      price: parsedPrice,
+      unit: productUnit,
+      category: productCategory,
+      subcategory: productSubcategory,
+    };
 
     setIsLoading(true);
     try {
-      await upsertPrice(productName, price, productUnit, productCategory, productSubcategory);
-      setProductName('');
-      setProductPrice('');
-      setProductUnit('el kilo');
-      setProductCategory(null);
-      setProductSubcategory(null);
-      Alert.alert('Listo', 'Precio cargado o actualizado con éxito.');
+      if (editing) {
+        await updatePrice(editing.id, input);
+      } else {
+        await upsertPrice(input);
+      }
+      resetForm();
+      showAlert('Listo', `${productName.trim()}: ${formatPrice(parsedPrice)} ${productUnit}.`);
     } catch (error: any) {
-      Alert.alert('Error', error?.message || 'No se pudo guardar el precio.');
+      showAlert('Error', error?.message || 'No se pudo guardar el precio.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCreateBusiness = async () => {
+    if (!newBusiness.name.trim()) {
+      showAlert('Atención', 'El nombre del comercio es obligatorio.');
+      return;
+    }
+    setIsLoading(true);
+    try {
+      await createBusiness(newBusiness);
+      showAlert('¡Bienvenido!', 'Tu comercio fue registrado. Ya podés cargar precios.');
+    } catch (error: any) {
+      showAlert('Error', error?.message || 'No se pudo registrar el comercio.');
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleDeletePrice = async (priceToDelete: Price) => {
-    Alert.alert(
+    showAlert(
       'Confirmar eliminación',
       `¿Seguro que querés eliminar "${priceToDelete.product_name}"?`,
       [
@@ -119,9 +165,10 @@ export default function AdminScreen() {
           onPress: async () => {
             try {
               await deletePrice(priceToDelete.id);
-              Alert.alert('Listo', 'Precio eliminado.');
+              if (editing?.id === priceToDelete.id) resetForm();
+              showAlert('Listo', 'Precio eliminado.');
             } catch (error: any) {
-              Alert.alert('Error', error?.message || 'No se pudo eliminar.');
+              showAlert('Error', error?.message || 'No se pudo eliminar.');
             }
           },
         },
@@ -130,7 +177,7 @@ export default function AdminScreen() {
   };
 
   const handleLogout = () => {
-    Alert.alert('Cerrar sesión', '¿Querés cerrar tu sesión?', [
+    showAlert('Cerrar sesión', '¿Querés cerrar tu sesión?', [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Cerrar sesión',
@@ -151,19 +198,25 @@ export default function AdminScreen() {
   }
 
   if (!myBusiness) {
-    // El usuario está logueado pero no tiene un negocio asociado.
-    // Esto puede pasar si confirmó el email y aún no completamos el alta del business.
+    // Cuenta sin comercio: un vecino que quiere sumar el suyo, o un comerciante
+    // cuyo registro quedó a mitad de camino.
     return (
-      <ScrollView style={styles.container}>
+      <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
         <ThemedView style={styles.adminContainer}>
-          <ThemedText style={styles.title}>Tu cuenta no tiene un comercio asociado</ThemedText>
+          <ThemedText style={styles.title}>Sumá tu comercio</ThemedText>
           <ThemedText style={styles.businessDisplay}>
-            Email: {authUser?.email}
+            Va a quedar asociado a tu cuenta: {authUser?.email}
           </ThemedText>
-          <ThemedText style={[styles.businessDisplay, { marginBottom: 20 }]}>
-            Esto puede pasar si confirmaste tu email después de registrarte. Por
-            ahora cerrá sesión y volvé a registrar tu comercio.
-          </ThemedText>
+          <BusinessFields value={newBusiness} onChange={setNewBusiness} disabled={isLoading} />
+          <TouchableOpacity
+            style={[styles.submitButton, styles.createButton, isLoading && styles.submitButtonDisabled]}
+            onPress={handleCreateBusiness}
+            disabled={isLoading}
+          >
+            <ThemedText style={styles.submitButtonText}>
+              {isLoading ? 'Registrando...' : 'Registrar mi comercio'}
+            </ThemedText>
+          </TouchableOpacity>
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
             <ThemedText style={styles.logoutButtonText}>Cerrar sesión</ThemedText>
           </TouchableOpacity>
@@ -173,7 +226,7 @@ export default function AdminScreen() {
   }
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView ref={scrollRef} style={styles.container} keyboardShouldPersistTaps="handled">
       <ThemedView style={styles.adminContainer}>
         <ThemedText style={styles.title}>Panel de Administración de Precios</ThemedText>
         <ThemedText style={styles.businessDisplay}>
@@ -216,7 +269,7 @@ export default function AdminScreen() {
                     try {
                       await updateMyBusinessCategory(c.key);
                     } catch (e: any) {
-                      Alert.alert('Error', e?.message || 'No se pudo guardar el rubro.');
+                      showAlert('Error', e?.message || 'No se pudo guardar el rubro.');
                     }
                   }}
                 >
@@ -236,13 +289,17 @@ export default function AdminScreen() {
 
         {/* Formulario de carga */}
         <ThemedView style={styles.formSection}>
+          <ThemedText style={styles.sectionTitle}>
+            {editing ? `Editando: ${editing.product_name}` : 'Cargar un producto'}
+          </ThemedText>
           <ThemedView style={styles.formGroup}>
             <ThemedText style={styles.label}>Producto (ej: naranjas, café)</ThemedText>
             <TextInput
               style={styles.input}
               value={productName}
               onChangeText={setProductName}
-              placeholder="Ingrese el nombre del producto"
+              placeholder="Ingresá el nombre del producto"
+              maxLength={80}
               placeholderTextColor={Brand.textMuted}
               editable={!isLoading}
             />
@@ -254,11 +311,18 @@ export default function AdminScreen() {
               style={styles.input}
               value={productPrice}
               onChangeText={setProductPrice}
-              placeholder="Ingrese el precio"
+              placeholder="Ej: 1.500"
               placeholderTextColor={Brand.textMuted}
-              keyboardType="numeric"
+              keyboardType="decimal-pad"
               editable={!isLoading}
             />
+            {productPrice.trim() !== '' && (
+              <ThemedText style={parsedPrice == null ? styles.priceInvalid : styles.pricePreview}>
+                {parsedPrice == null
+                  ? 'No entendimos el precio. Escribilo así: 1500 o 1.500,50'
+                  : `Se va a publicar: ${formatPrice(parsedPrice)} ${productUnit}`}
+              </ThemedText>
+            )}
           </ThemedView>
 
           <ThemedView style={styles.formGroup}>
@@ -347,9 +411,14 @@ export default function AdminScreen() {
             disabled={isLoading}
           >
             <ThemedText style={styles.submitButtonText}>
-              {isLoading ? 'Guardando...' : 'Cargar o Actualizar Precio'}
+              {isLoading ? 'Guardando...' : editing ? 'Guardar cambios' : 'Publicar precio'}
             </ThemedText>
           </TouchableOpacity>
+          {editing && (
+            <TouchableOpacity style={styles.backButton} onPress={resetForm} disabled={isLoading}>
+              <ThemedText style={styles.backButtonText}>Cancelar edición</ThemedText>
+            </TouchableOpacity>
+          )}
         </ThemedView>
 
         {/* Lista de productos */}
@@ -362,7 +431,7 @@ export default function AdminScreen() {
                   <ThemedView style={styles.productInfo}>
                     <ThemedText style={styles.productNameText}>{price.product_name}</ThemedText>
                     <ThemedText style={styles.productPriceText}>
-                      ${price.price.toLocaleString('es-AR')} {price.unit}
+                      {formatPrice(price.price)} {price.unit}
                     </ThemedText>
                     {price.category && (
                       <ThemedText style={styles.productCategory}>
@@ -373,9 +442,17 @@ export default function AdminScreen() {
                       </ThemedText>
                     )}
                     <ThemedText style={styles.productUpdated}>
-                      Actualizado: {new Date(price.updated_at).toLocaleString('es-AR')}
+                      Actualizado: {new Date(price.updated_at).toLocaleDateString('es-AR')}
                     </ThemedText>
+                    {isStale(price.updated_at) && (
+                      <ThemedText style={styles.productStale}>
+                        Hace rato que no lo actualizás: editalo para confirmar el precio.
+                      </ThemedText>
+                    )}
                   </ThemedView>
+                  <TouchableOpacity style={styles.editButton} onPress={() => startEditing(price)}>
+                    <ThemedText style={styles.editButtonText}>Editar</ThemedText>
+                  </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.deleteButton}
                     onPress={() => handleDeletePrice(price)}
@@ -544,6 +621,19 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
   },
+  createButton: {
+    marginBottom: 15,
+  },
+  pricePreview: {
+    fontSize: 13,
+    color: Brand.primary,
+    marginTop: 4,
+  },
+  priceInvalid: {
+    fontSize: 13,
+    color: Brand.dangerDark,
+    marginTop: 4,
+  },
   productListSection: {
     borderTopWidth: 1,
     borderTopColor: '#eee',
@@ -571,6 +661,7 @@ const styles = StyleSheet.create({
   },
   productInfo: {
     flex: 1,
+    backgroundColor: 'transparent',
   },
   productNameText: {
     fontSize: 14,
@@ -589,6 +680,24 @@ const styles = StyleSheet.create({
   productUpdated: {
     fontSize: 12,
     color: Brand.textMuted,
+  },
+  productStale: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: Brand.accentDark,
+  },
+  editButton: {
+    borderWidth: 1,
+    borderColor: Brand.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 3,
+    marginHorizontal: 8,
+  },
+  editButtonText: {
+    color: Brand.primary,
+    fontSize: 12,
+    fontWeight: 'bold',
   },
   deleteButton: {
     backgroundColor: Brand.danger,
