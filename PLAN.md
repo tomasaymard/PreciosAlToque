@@ -14,13 +14,12 @@ deja las funciones nuevas para después.
 
 | Qué | Quién | Listo cuando |
 |---|---|---|
-| Subir la rama `mejoras/revision-general` a GitHub y unirla a `main` | Tomás aprueba | El control "Verificar" da verde en GitHub |
-| Reactivar el vigilante de Supabase: GitHub → pestaña Actions → "Supabase - vigilar y despertar" → Enable workflow → Run workflow | Tomás | La corrida termina en verde. Si da 401, hay que renovar el token `SUPABASE_ACCESS_TOKEN` |
+| ~~Subir la rama `mejoras/revision-general` a GitHub y unirla a `main`~~ | Claude | Hecho el 21/12/2026 |
+| ~~Reactivar el vigilante de Supabase~~ | Claude | Hecho el 21/12/2026. Si vuelve a fallar con 401, hay que renovar el token `SUPABASE_ACCESS_TOKEN` |
 | ~~Correr [supabase/hardening.sql](supabase/hardening.sql)~~ | Claude | Hecho el 21/12/2026 |
 | Probar en un celular Android: mapa, ubicación, buscar, cargar y editar un precio | Tomás | Nada raro, o una lista de lo raro |
 
-El vigilante es lo más urgente: mientras esté apagado, si Supabase pausa la base
-la app deja de funcionar y nadie se entera.
+De esta etapa solo falta la prueba en el celular.
 
 ## Etapa 2 — Lo mínimo para darle la app a un desconocido
 
