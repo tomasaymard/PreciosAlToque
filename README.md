@@ -6,7 +6,7 @@ App móvil para comparar precios de productos en locales cercanos. Pensada para 
 
 Proyecto en desarrollo. Versión actual: 0.1.0.
 
-Construido con **Expo (React Native)** sobre **Supabase** (base de datos compartida + autenticación). Ya funciona el flujo completo: los comercios se registran y cargan precios, los vecinos buscan un producto y ven los precios ordenados por valor o por cercanía. Falta el mapa visual con marcadores y el pulido final.
+Construido con **Expo (React Native)** sobre **Supabase** (base de datos compartida + autenticación). Ya funciona el flujo completo: los comercios se registran y cargan precios, los vecinos buscan un producto y ven los precios ordenados por valor o por cercanía, en una lista o en el mapa. Corre en Android, iOS y navegador. Lo que falta está en [PLAN.md](PLAN.md).
 
 ## Stack
 
@@ -15,6 +15,7 @@ Construido con **Expo (React Native)** sobre **Supabase** (base de datos compart
 - **Estado**: Context API
 - **Backend**: Supabase (Postgres + Auth + Row Level Security)
 - **Geolocalización**: expo-location + distancia haversine propia (`lib/geo.ts`)
+- **Mapa**: Leaflet + OpenStreetMap, sin claves ni tarjeta de crédito (`lib/leaflet-map.ts`)
 
 ## Desarrollo
 
@@ -23,7 +24,16 @@ npm install
 npx expo start
 ```
 
-Después se escanea el QR con la app **Expo Go** (Android) para ver la app en el celular.
+Después se escanea el QR con la app **Expo Go** (Android) para ver la app en el celular. El proyecto usa el SDK 54 de Expo y la tienda solo ofrece Expo Go para el SDK más nuevo: la versión que corresponde se baja de https://expo.dev/go.
+
+Antes de subir un cambio (GitHub corre lo mismo solo, ver [ci.yml](.github/workflows/ci.yml)):
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build:web
+```
 
 Requiere un archivo `.env` en la raíz (no versionado) con:
 
@@ -42,38 +52,29 @@ El schema vive en [supabase/](supabase/) y se corre en el SQL Editor de Supabase
 2. [supabase/ratings.sql](supabase/ratings.sql) — puntuaciones de comercios (estrellas).
 3. [supabase/business_category.sql](supabase/business_category.sql) — rubro del comercio.
 4. [supabase/product_categories.sql](supabase/product_categories.sql) — categorías de productos.
-5. [supabase/heartbeat.sql](supabase/heartbeat.sql) — tabla de latido para el keepalive.
+5. [supabase/hardening.sql](supabase/hardening.sql) — ajustes de seguridad y rendimiento.
+
+[supabase/heartbeat.sql](supabase/heartbeat.sql) quedó de un intento anterior de evitar la pausa y ya no se usa.
 
 Todos son idempotentes (se pueden correr más de una vez).
 
 ## Nota sobre el plan gratuito de Supabase
 
-El proyecto se pausa solo tras ~7 días sin actividad, y **las lecturas no
-cuentan**: hay que escribir. Por eso existe la tabla `heartbeat` y el workflow
-[supabase-keepalive.yml](.github/workflows/supabase-keepalive.yml), que hace un
-UPDATE tres veces por semana. Si el proyecto igual aparece pausado, se restaura
-desde el dashboard (los datos se conservan 90 días). Con usuarios reales
-cargando precios, la actividad propia de la app alcanza para mantenerlo
-despierto; el plan Pro elimina el problema por completo.
+El proyecto se pausa solo tras ~7 días sin actividad, y las llamadas de la app
+no siempre alcanzan para evitarlo. El workflow
+[supabase-autorestore.yml](.github/workflows/supabase-autorestore.yml) revisa el
+estado cada hora y, si está pausado, lo despierta. Necesita el secreto
+`SUPABASE_ACCESS_TOKEN` en GitHub, que vence: si empieza a fallar con 401, hay
+que generar otro. El plan Pro elimina el problema por completo.
 
 ## Compilar el APK (Android)
 
-La configuración de build ya está lista ([eas.json](eas.json), con perfil
-`preview` que genera un APK instalable). Antes del primer build faltan dos
-pasos que requieren cuentas del dueño del proyecto:
-
-1. **Cuenta en Expo (gratis)**: crearla en https://expo.dev (puede ser con
-   GitHub). Después, en la carpeta del proyecto: `npx eas-cli login`.
-2. **API key de Google Maps**: en https://console.cloud.google.com crear un
-   proyecto, habilitar "Maps SDK for Android" y crear una API key (pide
-   tarjeta de crédito; el tier gratuito es amplio). Pegar la key en
-   `app.json` → `android.config.googleMaps.apiKey` (hoy tiene un placeholder;
-   sin key real, el mapa del APK sale gris).
-
-Con eso listo, el build se lanza con:
+La configuración ya está lista ([eas.json](eas.json), con el perfil `preview` que
+genera un APK instalable). Hace falta una cuenta gratis en https://expo.dev:
 
 ```bash
-npx eas-cli build --platform android --profile preview
+npx eas-cli@latest login
+npx eas-cli@latest build --platform android --profile preview
 ```
 
 El APK compila en la nube de Expo (~15 min) y queda descargable desde un link.
@@ -83,11 +84,13 @@ El APK compila en la nube de Expo (~15 min) y queda descargable desde un link.
 - [x] Fase 1: Limpieza del repo y unificación en una sola versión React Native
 - [x] Fase 2: Backend con Supabase (auth real, DB compartida, multi-usuario)
 - [x] Fase 3a: Geolocalización con `expo-location` — distancia en resultados y orden por cercanía
-- [x] Fase 3b: Mapa real con `react-native-maps` (home con comercios y buscador)
+- [x] Fase 3b: Mapa real con Leaflet + OpenStreetMap (home con comercios y buscador)
 - [x] Rediseño visual: identidad propia (verde + Nunito), tabs Mapa/Buscar/Mi negocio
 - [x] Cuentas de cliente + puntuaciones de comercios (estrellas)
-- [ ] Fase 4: Catálogo de categorías, foto de producto, filtros, build con EAS
-- [ ] Futuro: pedidos/encargos (click & collect)
+- [x] Categorías de productos y filtros
+- [x] Versión web con mapa y puntuaciones
+
+Lo que sigue está en [PLAN.md](PLAN.md).
 
 ## Licencia
 
