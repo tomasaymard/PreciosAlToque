@@ -67,6 +67,20 @@ estado cada hora y, si está pausado, lo despierta. Necesita el secreto
 `SUPABASE_ACCESS_TOKEN` en GitHub, que vence: si empieza a fallar con 401, hay
 que generar otro. El plan Pro elimina el problema por completo.
 
+## Publicar la versión web
+
+Está en **https://precios-al-toque.expo.app** (EAS Hosting, cuenta de Expo
+`tomasaymard`). Para publicar una versión nueva:
+
+```bash
+npx eas-cli@latest login
+npm run build:web
+npx eas-cli@latest deploy --prod
+```
+
+La dirección principal puede tardar unos minutos en mostrar el cambio. El link con
+código que imprime el comando muestra la versión nueva al instante.
+
 ## Compilar el APK (Android)
 
 La configuración ya está lista ([eas.json](eas.json), con el perfil `preview` que

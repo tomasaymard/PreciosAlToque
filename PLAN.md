@@ -23,9 +23,8 @@ De esta etapa solo falta la prueba en el celular.
 
 ## Etapa 2 — Lo mínimo para darle la app a un desconocido
 
-1. **Publicar la versión web.** Es la forma más rápida de que un comerciante la use:
-   un link por WhatsApp, sin instalar nada, también en iPhone.
-   Con la cuenta de Expo: `npm run build:web` y después `npx eas-cli@latest deploy`.
+1. ~~**Publicar la versión web.**~~ Hecho el 22/12/2026: https://precios-al-toque.expo.app
+   Se comparte por WhatsApp y se abre sin instalar nada. Falta probarla en un celular.
 2. **"Olvidé mi contraseña".** Hoy no existe: quien se la olvida pierde su comercio.
    Necesita la web publicada (el link del mail tiene que abrir en algún lado) y un
    servicio de envío de mails, porque el que trae Supabase es solo para pruebas.
