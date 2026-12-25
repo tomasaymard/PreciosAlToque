@@ -67,6 +67,24 @@ estado cada hora y, si está pausado, lo despierta. Necesita el secreto
 `SUPABASE_ACCESS_TOKEN` en GitHub, que vence: si empieza a fallar con 401, hay
 que generar otro. El plan Pro elimina el problema por completo.
 
+## Mails (recuperar contraseña)
+
+La app manda un código por mail desde "¿Olvidaste tu contraseña?"
+([app/recuperar.tsx](app/recuperar.tsx)). Hacen falta dos cosas en el panel de
+Supabase:
+
+1. **Authentication → Emails → SMTP Settings:** un servicio de envío propio. Sin
+   eso, Supabase solo les escribe a los miembros del equipo. Con una cuenta de
+   Gmail dedicada: host `smtp.gmail.com`, puerto `465`, usuario y remitente la
+   dirección de Gmail, y como contraseña una "contraseña de aplicación" de Google
+   (pide tener la verificación en dos pasos). Nunca guardarla en este repositorio.
+2. **Authentication → Emails → Templates → Reset password:** el texto de
+   [supabase/templates/recovery.html](supabase/templates/recovery.html).
+
+Con SMTP propio Supabase arranca en 30 mails por hora (Authentication → Rate
+Limits). Si la app crece, conviene un dominio propio y un servicio como Resend o
+Brevo.
+
 ## Publicar la versión web
 
 Está en **https://precios-al-toque.expo.app** (EAS Hosting, cuenta de Expo

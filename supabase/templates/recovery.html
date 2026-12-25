@@ -1,0 +1,11 @@
+<!--
+  Mail de "Olvidé mi contraseña". Copiar desde el h2 para abajo en Supabase:
+  Authentication > Emails > Templates > Reset password.
+  Asunto: Tu código para cambiar la contraseña
+  No sacar la variable Token: la app pide ese código (app/recuperar.tsx).
+-->
+<h2>Precios al Toque</h2>
+<p>Pediste cambiar tu contraseña. Escribí este código en la app:</p>
+<p style="font-size: 28px; font-weight: bold; letter-spacing: 6px">{{ .Token }}</p>
+<p>Vence en una hora y sirve una sola vez. No se lo pases a nadie.</p>
+<p>Si no lo pediste vos, ignorá este mail: tu contraseña no cambia.</p>

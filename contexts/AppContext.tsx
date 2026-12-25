@@ -10,7 +10,7 @@
 // El componente <AppProvider> envuelve a toda la app (ver app/_layout.tsx)
 // y expone su estado con el hook useApp().
 
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import { AppState } from 'react-native';
 import { Session, User as AuthUser } from '@supabase/supabase-js';
 import * as Location from 'expo-location';
@@ -116,6 +116,14 @@ interface AppContextType {
     password: string
   ) => Promise<{ error: string | null; needsEmailConfirmation: boolean }>;
   signOut: () => Promise<void>;
+  /** Manda por mail un código para cambiar la contraseña */
+  requestPasswordReset: (email: string) => Promise<{ error: string | null }>;
+  /** Cambia la contraseña con el código del mail y deja la sesión iniciada */
+  resetPassword: (
+    email: string,
+    code: string,
+    password: string
+  ) => Promise<{ error: string | null }>;
 
   // CRUD de precios (solo el dueño del negocio puede; lo enforzan las RLS)
   /** Carga un producto. Si el comercio ya lo tenía, actualiza su precio. */
@@ -396,6 +404,39 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     await supabase.auth.signOut();
   };
 
+  const requestPasswordReset = async (email: string): Promise<{ error: string | null }> => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    return { error: error ? translateAuthError(error.message) : null };
+  };
+
+  // El código sirve una sola vez. Si se aceptó pero después falló el cambio de
+  // contraseña, recordamos de quién era para poder reintentar sin pedir otro.
+  const verifiedEmail = useRef<string | null>(null);
+
+  const resetPassword = async (
+    email: string,
+    code: string,
+    password: string
+  ): Promise<{ error: string | null }> => {
+    if (verifiedEmail.current !== email) {
+      const { error } = await supabase.auth.verifyOtp({ email, token: code, type: 'recovery' });
+      if (error) return { error: translateAuthError(error.message) };
+      verifiedEmail.current = email;
+    }
+
+    const { error } = await supabase.auth.updateUser({ password });
+    // same_password: eligió la que ya tenía. Le sirve igual para entrar.
+    if (error && error.code !== 'same_password') {
+      return { error: translateAuthError(error.message) };
+    }
+    verifiedEmail.current = null;
+
+    // Si alguien más tenía la cuenta abierta con la contraseña vieja, que salga.
+    // Es un extra: si falla, la contraseña ya cambió igual.
+    await supabase.auth.signOut({ scope: 'others' }).catch(() => {});
+    return { error: null };
+  };
+
   const upsertPrice = async (input: PriceInput): Promise<void> => {
     if (!myBusiness) {
       throw new Error('No tenés un negocio asociado a tu cuenta.');
@@ -581,6 +622,8 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     createBusiness,
     signUpClient,
     signOut,
+    requestPasswordReset,
+    resetPassword,
     upsertPrice,
     updatePrice,
     deletePrice,
@@ -635,6 +678,15 @@ function translateAuthError(message: string): string {
   }
   if (lower.includes('rate limit')) {
     return 'Hubo demasiados intentos seguidos. Esperá unos minutos y probá de nuevo.';
+  }
+  if (lower.includes('you can only request this after')) {
+    return 'Ya te mandamos un código hace un momento. Esperá un minuto antes de pedir otro.';
+  }
+  if (lower.includes('token has expired or is invalid')) {
+    return 'El código no es correcto o ya venció. Revisalo o pedí uno nuevo.';
+  }
+  if (lower.includes('not authorized') || lower.includes('error sending')) {
+    return 'El envío de mails no está funcionando en este momento. Probá más tarde.';
   }
   if (lower.includes('invalid login credentials')) {
     return 'Email o contraseña incorrectos.';

@@ -90,6 +90,12 @@ export default function LoginScreen() {
           </ThemedText>
         </TouchableOpacity>
 
+        <Link href="/recuperar" asChild>
+          <TouchableOpacity style={styles.signupLink}>
+            <ThemedText style={styles.signupLinkText}>¿Olvidaste tu contraseña?</ThemedText>
+          </TouchableOpacity>
+        </Link>
+
         <Link href="/signup" asChild>
           <TouchableOpacity style={styles.signupLink}>
             <ThemedText style={styles.signupLinkText}>
@@ -157,9 +163,9 @@ const styles = StyleSheet.create({
     fontFamily: Type.semibold,
   },
   signupLink: {
-    marginTop: 20,
+    marginTop: 12,
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
   signupLinkText: {
     color: Brand.primary,

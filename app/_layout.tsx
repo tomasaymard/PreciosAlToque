@@ -43,6 +43,7 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           <Stack.Screen name="login" options={{ title: 'Ingresar' }} />
+          <Stack.Screen name="recuperar" options={{ title: 'Recuperar contraseña' }} />
           <Stack.Screen name="signup" options={{ title: 'Crear cuenta' }} />
           <Stack.Screen name="admin" options={{ title: 'Mi comercio' }} />
         </Stack>
